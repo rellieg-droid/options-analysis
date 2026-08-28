@@ -15,49 +15,32 @@ A green light built on that would be more confident than the data allows.
 
 import math
 
-# ---------------------------------------------------------------------------
-# Engine. Pure functions, no streamlit, so they can be tested on their own.
-# ---------------------------------------------------------------------------
+from options_engine import (
+    bs_greeks,
+    norm_cdf,
+    realized_vol,
+    implied_vol as _engine_implied_vol,
+)
 
-def norm_cdf(x):
-    return 0.5 * (1 + math.erf(x / math.sqrt(2)))
-
+# ---------------------------------------------------------------------------
+# Engine. The maths now lives in options_engine.py, which is covered by
+# tests/test_options_engine.py. The wrappers below keep this file's original
+# names and argument order, so nothing downstream had to change.
+# ---------------------------------------------------------------------------
 
 def put_price(spot, strike, years, rate, vol):
-    d1 = (math.log(spot / strike) + (rate + 0.5 * vol * vol) * years) / (vol * math.sqrt(years))
-    d2 = d1 - vol * math.sqrt(years)
-    return strike * math.exp(-rate * years) * norm_cdf(-d2) - spot * norm_cdf(-d1)
+    return bs_greeks("put", spot, strike, years, vol, rate).price
 
 
 def prob_assigned(spot, strike, years, rate, vol):
     """N(-d2): chance of closing below the strike on expiry day."""
-    d1 = (math.log(spot / strike) + (rate + 0.5 * vol * vol) * years) / (vol * math.sqrt(years))
-    return norm_cdf(-(d1 - vol * math.sqrt(years)))
+    return 1.0 - bs_greeks("put", spot, strike, years, vol, rate).prob_otm
 
 
 def implied_vol(market_price, spot, strike, years, rate, lo=0.01, hi=6.0):
     """What volatility makes the model agree with a price you saw quoted."""
-    for _ in range(200):
-        mid = (lo + hi) / 2
-        if put_price(spot, strike, years, rate, mid) < market_price:
-            lo = mid
-        else:
-            hi = mid
-    return (lo + hi) / 2
-
-
-def realized_vol(closes, window=252):
-    """Annualised volatility from the price history itself.
-
-    A sanity check against whatever the option chain is implying.
-    """
-    tail = closes[-window:] if len(closes) > window else closes
-    rets = [math.log(tail[i] / tail[i - 1]) for i in range(1, len(tail))]
-    if len(rets) < 2:
-        return 0.0
-    mean = sum(rets) / len(rets)
-    var = sum((r - mean) ** 2 for r in rets) / (len(rets) - 1)
-    return math.sqrt(var * 252)
+    return _engine_implied_vol("put", market_price, spot, strike, years, rate,
+                               lo=lo, hi=hi)
 
 
 def one_trade(entry, exit_, cushion, years, rate, vol, commission):
